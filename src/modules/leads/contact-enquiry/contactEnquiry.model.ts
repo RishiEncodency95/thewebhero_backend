@@ -3,7 +3,7 @@ import { leadBaseDefinition, LeadBaseFields } from "../../../common/factories/le
 
 export interface IContactEnquiry extends Document, LeadBaseFields {
   name: string;
-  email: string;
+  email?: string;
   phone?: string;
   company?: string;
   service?: string;
@@ -16,7 +16,7 @@ export interface IContactEnquiry extends Document, LeadBaseFields {
 const contactEnquirySchema = new Schema<IContactEnquiry>(
   {
     name: { type: String, required: true, trim: true },
-    email: { type: String, required: true, trim: true, lowercase: true },
+    email: { type: String, trim: true, lowercase: true },
     phone: { type: String, trim: true },
     company: { type: String, trim: true },
     service: { type: String, trim: true },

@@ -99,6 +99,28 @@ describe("Lead capture", () => {
     expect(await ContactEnquiry.countDocuments()).toBe(0);
   });
 
+  it("accepts a callback request with a phone number and no email", async () => {
+    const res = await request(app).post("/api/v1/contact-enquiries").send({
+      name: "Sunita", phone: "+91 98765 43210", service: "Website Development",
+      message: "Please call me back about Website Development.", consent: true, source: "callback",
+    });
+    expect(res.status).toBe(201);
+    const doc = await ContactEnquiry.findOne().lean();
+    expect(doc?.phone).toBe("+91 98765 43210");
+    expect(doc?.email).toBeUndefined();
+  });
+
+  it("rejects a contact enquiry with neither email nor phone, or a too-short phone", async () => {
+    const base = { name: "Amit", message: "Hello there", consent: true };
+    const none = await request(app).post("/api/v1/contact-enquiries").send(base);
+    expect(none.status).toBe(400);
+    expect(none.body.data.phone).toBeDefined();
+    const short = await request(app).post("/api/v1/contact-enquiries").send({ ...base, phone: "12345" });
+    expect(short.status).toBe(400);
+    const badEmail = await request(app).post("/api/v1/contact-enquiries").send({ ...base, email: "not-an-email" });
+    expect(badEmail.status).toBe(400);
+  });
+
   it("notifies admins about a new contact enquiry", async () => {
     await loginAsAdmin();
     await request(app)

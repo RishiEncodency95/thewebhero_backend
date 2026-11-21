@@ -1,6 +1,6 @@
 import { Router, Request, Response, NextFunction } from "express";
 import { Model, Document } from "mongoose";
-import { AnyZodObject, z } from "zod";
+import { AnyZodObject, ZodEffects, z } from "zod";
 import crypto from "crypto";
 import { asyncHandler } from "../utils/asyncHandler";
 import { ApiResponse } from "../utils/ApiResponse";
@@ -236,7 +236,7 @@ const honeypotGuard = (prefix: string) => (req: Request, res: Response, next: Ne
 interface LeadRouterOptions {
   resource: Resource;
   refPrefix: string;
-  createSchema: AnyZodObject;
+  createSchema: AnyZodObject | ZodEffects<AnyZodObject>;
 }
 
 export function createLeadRouter<T extends Document>(

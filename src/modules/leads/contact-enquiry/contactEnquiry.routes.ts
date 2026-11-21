@@ -7,7 +7,8 @@ const service = createLeadService<IContactEnquiry>(ContactEnquiry, {
   refPrefix: "C",
   label: "contact enquiry",
   searchableFields: ["name", "email", "company", "subject", "phone"],
-  summarize: (d) => ({ name: String(d.name), email: String(d.email), headline: String(d.service ?? d.subject ?? "") }),
+  // Callback requests have a phone but no email; show whichever the visitor gave.
+  summarize: (d) => ({ name: String(d.name), email: String(d.email ?? d.phone ?? ""), headline: String(d.service ?? d.subject ?? "") }),
 });
 const controller = createLeadController<IContactEnquiry>(service);
 
