@@ -9,6 +9,7 @@ import { portfolio } from "../../src/content/editorial";
 import { settings } from "../../src/content/site";
 import * as mailer from "../../src/common/utils/sendEmail";
 import { env } from "../../src/config/env";
+import { nextLeadReferenceId } from "../../src/common/factories/leadReference";
 
 const EMAIL = "lead-admin@thewebhero.com";
 const PASSWORD = "SuperSecret123";
@@ -57,7 +58,7 @@ describe("Lead capture", () => {
 
     expect(res.status).toBe(201);
     expect(Object.keys(res.body.data)).toEqual(["referenceId"]);
-    expect(res.body.data.referenceId).toMatch(/^TWH-Q-\d{6}-[A-Z0-9]{4}$/);
+    expect(res.body.data.referenceId).toMatch(/^THW-Q-\d{6}001$/);
 
     const saved = await QuoteRequest.findOne({ referenceId: res.body.data.referenceId }).lean();
     expect(saved).toMatchObject({
@@ -84,6 +85,44 @@ describe("Lead capture", () => {
     expect(saved?.notes).toBe("");
   });
 
+  it("assigns one sequence to concurrent requests across all form types and preserves older references", async () => {
+    const legacyId = "TWH-C-260412-7KD2";
+    const contact = { name: "Asha Verma", email: "asha@example.com", message: "Need a new website", consent: true };
+    const legacy = await ContactEnquiry.create({ ...contact, referenceId: legacyId });
+
+    const responses = await Promise.all([
+      request(app).post("/api/v1/contact-enquiries").send(contact),
+      request(app).post("/api/v1/quote-requests").send(quotePayload),
+      request(app).post("/api/v1/support-requests").send({
+        name: "Asha Verma", email: "asha@example.com", subject: "Help signing in", description: "I cannot sign in to my account.",
+      }),
+    ]);
+    expect(responses.map(({ status }) => status)).toEqual([201, 201, 201]);
+    const ids: string[] = responses.map(({ body }) => body.data.referenceId);
+    expect(ids).toEqual([
+      expect.stringMatching(/^THW-C-\d{9}$/),
+      expect.stringMatching(/^THW-Q-\d{9}$/),
+      expect.stringMatching(/^THW-S-\d{9}$/),
+    ]);
+    expect(ids.map((id) => id.slice(-3)).sort()).toEqual(["001", "002", "003"]);
+    expect(await ContactEnquiry.findById(legacy.id).lean()).toMatchObject({ referenceId: legacyId });
+
+    await QuoteRequest.deleteOne({ referenceId: ids[1] });
+    const next = await request(app).post("/api/v1/contact-enquiries").send(contact);
+    expect(next.status).toBe(201);
+    expect(next.body.data.referenceId).toMatch(/^THW-C-\d{6}004$/);
+  });
+
+  it("starts a new sequence at the beginning of the month in India", async () => {
+    const beforeMidnight = new Date("2026-12-31T18:29:59.999Z");
+    const afterMidnight = new Date("2026-12-31T18:30:00.000Z");
+
+    expect(await nextLeadReferenceId("C", beforeMidnight)).toBe("THW-C-202612001");
+    expect(await nextLeadReferenceId("Q", beforeMidnight)).toBe("THW-Q-202612002");
+    expect(await nextLeadReferenceId("S", afterMidnight)).toBe("THW-S-202701001");
+    expect(await nextLeadReferenceId("C", afterMidnight)).toBe("THW-C-202701002");
+  });
+
   it("rejects a submission without consent", async () => {
     const res = await request(app).post("/api/v1/quote-requests").send({ ...quotePayload, consent: false });
     expect(res.status).toBe(400);
@@ -100,6 +139,12 @@ describe("Lead capture", () => {
     });
     expect(res.status).toBe(201);
     expect(await ContactEnquiry.countDocuments()).toBe(0);
+
+    const accepted = await request(app).post("/api/v1/contact-enquiries").send({
+      name: "Ravi", email: "ravi@example.com", message: "Need a new website", consent: true,
+    });
+    expect(accepted.status).toBe(201);
+    expect(accepted.body.data.referenceId).toMatch(/^THW-C-\d{6}001$/);
   });
 
   it("accepts a callback request with a phone number and no email", async () => {
@@ -160,7 +205,7 @@ describe("Lead capture", () => {
       payload: { name: "Asha <Team>", email: "visitor@example.com", subject: "Help signing in", description: "I cannot sign in to my account." },
     },
   ])("prepares both $path emails and delivers the confirmation even when the alert fails", async ({ path, subject, adminSubject, detail, payload }) => {
-    const contactEmail = "help@example.com";
+    const contactEmail = path === "support-requests" ? undefined : "help@example.com";
     const leadsEmail = "leads@example.com";
     await settings.Model.create({ siteName: "TheWebHero", contact: { email: contactEmail }, notifications: { leadsEmail } });
 
@@ -179,22 +224,25 @@ describe("Lead capture", () => {
       const email = await confirmation;
 
       expect(email.to).toBe(payload.email);
-      expect(email.replyTo).toBe(contactEmail);
+      expect(email.replyTo).toBe(contactEmail || env.LEADS_NOTIFY_EMAIL || leadsEmail);
       expect(email.subject).toBe(`${subject} · ${referenceId} | TheWebHero`);
-      expect(email.html).toContain("Asha &lt;Team&gt;");
-      expect(email.html).toContain(referenceId);
+      expect(email.text).toContain("Hello Asha <Team>,");
       expect(email.text).toContain(`Reference ID: ${referenceId}`);
       expect(email.text).not.toContain(detail);
+      expect(email).not.toHaveProperty("html");
+      expect(email).not.toHaveProperty("attachments");
 
       expect(send).toHaveBeenCalledTimes(2);
       const admin = send.mock.calls.map(([message]) => message).find((message) => message.subject.startsWith("New "));
       expect(admin?.to).toBe(env.LEADS_NOTIFY_EMAIL || leadsEmail);
       expect(admin?.replyTo).toBe(payload.email);
       expect(admin?.subject).toBe(`${adminSubject} · ${referenceId} | TheWebHero`);
-      expect(admin?.html).toContain("Asha &lt;Team&gt;");
-      expect(admin?.html).toContain("Open in dashboard");
-      expect(admin?.html).toContain(`/dashboard/${path}?id=`);
+      expect(admin?.text).toContain("Name: Asha <Team>");
+      expect(admin?.text).toContain("Open in dashboard");
+      expect(admin?.text).toContain(`/dashboard/${path}?id=`);
       expect(admin?.text).toContain(detail);
+      expect(admin).not.toHaveProperty("html");
+      expect(admin).not.toHaveProperty("attachments");
     } finally {
       send.mockRestore();
     }

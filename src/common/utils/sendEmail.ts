@@ -18,16 +18,15 @@ const transporter = hasValidSmtp
 interface SendEmailOptions {
   to: string;
   subject: string;
-  html: string;
-  text?: string;
+  text: string;
   replyTo?: string;
 }
 
-export const sendEmail = async (email: SendEmailOptions): Promise<void> => {
+export const sendEmail = async ({ to, subject, text, replyTo }: SendEmailOptions): Promise<void> => {
   if (!transporter) {
-    logger.warn(`SMTP not configured. Skipping email to ${email.to} - "${email.subject}"`);
+    logger.warn(`SMTP not configured. Skipping email to ${to} - "${subject}"`);
     return;
   }
 
-  await transporter.sendMail({ from: env.SMTP_FROM, ...email });
+  await transporter.sendMail({ from: env.SMTP_FROM, to, subject, text, replyTo });
 };

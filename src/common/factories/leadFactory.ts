@@ -17,8 +17,9 @@ import { logger } from "../../config/logger";
 import { sendEmail } from "../utils/sendEmail";
 import { leadAdminEmail } from "../utils/leadAdminEmail";
 import { leadConfirmationEmail } from "../utils/leadConfirmationEmail";
-import { emailAddress, type LeadEmailResource } from "../utils/leadEmailLayout";
+import { emailAddress, type LeadEmailResource } from "../utils/leadEmail";
 import { LEAD_STATUSES } from "./leadFields";
+import { nextLeadReferenceId, type LeadReferencePrefix } from "./leadReference";
 import { Role } from "../../modules/roles/role.model";
 import { User } from "../../modules/users/user.model";
 import { settings } from "../../content/site";
@@ -39,8 +40,8 @@ export const leadUpdateSchema = z
 
 interface LeadOptions {
   resource: LeadEmailResource;
-  /** Prefix for the human-friendly reference id, e.g. "Q" -> TWH-Q-260412-7KD2. */
-  refPrefix: string;
+  /** Form type in the reference ID, e.g. "Q" in THW-Q-202612001. */
+  refPrefix: LeadReferencePrefix;
   /** Label used in admin notifications and emails, e.g. "quote request". */
   label: string;
   /** Fields searched by `?search=`. */
@@ -49,7 +50,7 @@ interface LeadOptions {
   summarize: (doc: Record<string, unknown>) => { name: string; email: string; headline?: string };
 }
 
-function makeReferenceId(prefix: string) {
+function makeHoneypotReferenceId(prefix: LeadReferencePrefix) {
   const d = new Date();
   const date = `${String(d.getUTCFullYear()).slice(2)}${String(d.getUTCMonth() + 1).padStart(2, "0")}${String(
     d.getUTCDate()
@@ -101,9 +102,10 @@ export function createLeadService<T extends Document>(model: Model<T>, options: 
 
     // Confirmation to the visitor, so they know the request arrived and how to reach us.
     if (visitor) {
+      const contact = { ...site.contact, email: emailAddress(site.contact?.email) ?? admin };
       deliveries.push(sendEmail({
         to: visitor,
-        ...leadConfirmationEmail({ resource: options.resource, name, referenceId, brand, contact: site.contact }),
+        ...leadConfirmationEmail({ resource: options.resource, name, referenceId, brand, contact }),
       }));
     }
     await Promise.all(deliveries);
@@ -125,7 +127,8 @@ export function createLeadService<T extends Document>(model: Model<T>, options: 
     async create(data: Record<string, unknown>, meta: Record<string, string | undefined>): Promise<T> {
       const clean = { ...data };
       for (const key of SERVER_ONLY) delete clean[key];
-      const doc = await model.create({ ...clean, meta, referenceId: makeReferenceId(options.refPrefix) });
+      const referenceId = await nextLeadReferenceId(options.refPrefix);
+      const doc = await model.create({ ...clean, meta, referenceId });
 
       // Notifications must never fail the visitor's submission.
       notify(doc).catch((err) => logger.error({ err }, `Lead notification failed for ${options.resource}`));
@@ -220,12 +223,12 @@ export function createLeadController<T extends Document>(service: LeadService<T>
 }
 
 // Bots that fill the hidden honeypot get a normal-looking success response,
-// but nothing is stored or notified.
-const honeypotGuard = (prefix: string) => (req: Request, res: Response, next: NextFunction) => {
+// but nothing is stored, notified, or reserved from the lead sequence.
+const honeypotGuard = (prefix: LeadReferencePrefix) => (req: Request, res: Response, next: NextFunction) => {
   const trap = req.body?.honeypot;
   if (typeof trap === "string" && trap.trim() !== "") {
     logger.warn({ ip: req.ip }, "Lead honeypot triggered - submission dropped");
-    res.status(201).json(new ApiResponse(201, { referenceId: makeReferenceId(prefix) }, "Submitted successfully"));
+    res.status(201).json(new ApiResponse(201, { referenceId: makeHoneypotReferenceId(prefix) }, "Submitted successfully"));
     return;
   }
   next();
@@ -233,7 +236,7 @@ const honeypotGuard = (prefix: string) => (req: Request, res: Response, next: Ne
 
 interface LeadRouterOptions {
   resource: Resource;
-  refPrefix: string;
+  refPrefix: LeadReferencePrefix;
   createSchema: AnyZodObject | ZodEffects<AnyZodObject>;
 }
 

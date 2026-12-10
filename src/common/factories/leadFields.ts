@@ -6,7 +6,7 @@ export const LEAD_STATUSES = ["new", "in-progress", "resolved", "closed", "spam"
 export type LeadStatus = (typeof LEAD_STATUSES)[number];
 
 export const leadBaseDefinition = {
-  // Human-friendly id shown to the visitor and in the admin, e.g. "TWH-Q-260412-7KD2".
+  // Human-friendly ID shown to the visitor and in the admin, e.g. "THW-Q-202612001".
   referenceId: { type: String, unique: true, sparse: true },
   status: { type: String, enum: [...LEAD_STATUSES], default: "new" as LeadStatus, index: true },
   // Internal admin notes - never exposed on public routes.

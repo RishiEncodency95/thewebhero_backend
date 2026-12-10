@@ -80,11 +80,17 @@ export const authService = {
     user.resetPasswordExpires = new Date(Date.now() + 30 * 60 * 1000);
     await user.save();
 
-    const resetUrl = `${env.ADMIN_URL}/reset-password?token=${raw}`;
+    const resetUrl = `${env.ADMIN_URL.replace(/\/+$/, "")}/reset-password?token=${raw}`;
     await sendEmail({
       to: user.email,
       subject: "Reset your TheWebHero admin password",
-      html: `<p>Hi ${user.name},</p><p>Click the link below to reset your password. This link expires in 30 minutes.</p><p><a href="${resetUrl}">${resetUrl}</a></p><p>If you didn't request this, ignore this email.</p>`,
+      text: [
+        `Hello ${user.name.trim() || "there"},`,
+        "We received a request to reset your TheWebHero admin password.",
+        `Use this link within 30 minutes to choose a new password.\n${resetUrl}`,
+        "If you did not request a password reset, you can ignore this email.",
+        "Kind regards,\nTheWebHero team",
+      ].join("\n\n"),
     });
   },
 
