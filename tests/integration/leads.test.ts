@@ -6,6 +6,9 @@ import { QuoteRequest } from "../../src/modules/leads/quote-request/quoteRequest
 import { ContactEnquiry } from "../../src/modules/leads/contact-enquiry/contactEnquiry.model";
 import { Notification } from "../../src/modules/notifications/notification.model";
 import { portfolio } from "../../src/content/editorial";
+import { settings } from "../../src/content/site";
+import * as mailer from "../../src/common/utils/sendEmail";
+import { env } from "../../src/config/env";
 
 const EMAIL = "lead-admin@thewebhero.com";
 const PASSWORD = "SuperSecret123";
@@ -132,6 +135,69 @@ describe("Lead capture", () => {
     const n = await Notification.findOne().lean();
     expect(n?.title).toBe("New contact enquiry");
     expect(n?.message).toContain("Ravi");
+  });
+
+  it.each([
+    {
+      path: "contact-enquiries",
+      subject: "Enquiry received",
+      adminSubject: "New contact enquiry",
+      detail: "Message: I'd like to discuss a website.",
+      payload: { name: "Asha <Team>", email: "visitor@example.com", message: "I'd like to discuss a website.", consent: true },
+    },
+    {
+      path: "quote-requests",
+      subject: "Quote request received",
+      adminSubject: "New quote request",
+      detail: "Budget: ₹1–5 Lakh",
+      payload: { ...quotePayload, fullName: "Asha <Team>", email: "visitor@example.com" },
+    },
+    {
+      path: "support-requests",
+      subject: "Support request received",
+      adminSubject: "New support request",
+      detail: "Issue description: I cannot sign in to my account.",
+      payload: { name: "Asha <Team>", email: "visitor@example.com", subject: "Help signing in", description: "I cannot sign in to my account." },
+    },
+  ])("prepares both $path emails and delivers the confirmation even when the alert fails", async ({ path, subject, adminSubject, detail, payload }) => {
+    const contactEmail = "help@example.com";
+    const leadsEmail = "leads@example.com";
+    await settings.Model.create({ siteName: "TheWebHero", contact: { email: contactEmail }, notifications: { leadsEmail } });
+
+    type Email = Parameters<typeof mailer.sendEmail>[0];
+    let recordConfirmation!: (email: Email) => void;
+    const confirmation = new Promise<Email>((resolve) => { recordConfirmation = resolve; });
+    const send = jest.spyOn(mailer, "sendEmail").mockImplementation(async (email) => {
+      if (email.subject.startsWith("New ")) throw new Error("Admin mailbox unavailable");
+      recordConfirmation(email);
+    });
+
+    try {
+      const response = await request(app).post(`/api/v1/${path}`).send(payload);
+      expect(response.status).toBe(201);
+      const { referenceId } = response.body.data;
+      const email = await confirmation;
+
+      expect(email.to).toBe(payload.email);
+      expect(email.replyTo).toBe(contactEmail);
+      expect(email.subject).toBe(`${subject} · ${referenceId} | TheWebHero`);
+      expect(email.html).toContain("Asha &lt;Team&gt;");
+      expect(email.html).toContain(referenceId);
+      expect(email.text).toContain(`Reference ID: ${referenceId}`);
+      expect(email.text).not.toContain(detail);
+
+      expect(send).toHaveBeenCalledTimes(2);
+      const admin = send.mock.calls.map(([message]) => message).find((message) => message.subject.startsWith("New "));
+      expect(admin?.to).toBe(env.LEADS_NOTIFY_EMAIL || leadsEmail);
+      expect(admin?.replyTo).toBe(payload.email);
+      expect(admin?.subject).toBe(`${adminSubject} · ${referenceId} | TheWebHero`);
+      expect(admin?.html).toContain("Asha &lt;Team&gt;");
+      expect(admin?.html).toContain("Open in dashboard");
+      expect(admin?.html).toContain(`/dashboard/${path}?id=`);
+      expect(admin?.text).toContain(detail);
+    } finally {
+      send.mockRestore();
+    }
   });
 
   it("lets admins list, search, update and count leads", async () => {

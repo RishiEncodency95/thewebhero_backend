@@ -15,7 +15,9 @@ import { DEFAULT_ROLES, Resource } from "../../config/constants";
 import { env } from "../../config/env";
 import { logger } from "../../config/logger";
 import { sendEmail } from "../utils/sendEmail";
-import { escapeHtml } from "../utils/escapeHtml";
+import { leadAdminEmail } from "../utils/leadAdminEmail";
+import { leadConfirmationEmail } from "../utils/leadConfirmationEmail";
+import { emailAddress, type LeadEmailResource } from "../utils/leadEmailLayout";
 import { LEAD_STATUSES } from "./leadFields";
 import { Role } from "../../modules/roles/role.model";
 import { User } from "../../modules/users/user.model";
@@ -36,7 +38,7 @@ export const leadUpdateSchema = z
   .refine((v) => v.status !== undefined || v.notes !== undefined, { message: "Nothing to update" });
 
 interface LeadOptions {
-  resource: Resource;
+  resource: LeadEmailResource;
   /** Prefix for the human-friendly reference id, e.g. "Q" -> TWH-Q-260412-7KD2. */
   refPrefix: string;
   /** Label used in admin notifications and emails, e.g. "quote request". */
@@ -68,59 +70,55 @@ export function createLeadService<T extends Document>(model: Model<T>, options: 
     return User.find({ role: { $in: roles.map((r) => r._id) }, isActive: true }).select("_id");
   }
 
-  async function notify(doc: T) {
-    const plain = doc.toObject() as Record<string, unknown>;
-    const { name, email, headline } = options.summarize(plain);
-    const ref = String(plain.referenceId ?? "");
-    const link = `/dashboard/${options.resource}?id=${String(plain._id)}`;
-    const title = `New ${options.label}`;
-    const message = `${name} (${email})${headline ? ` — ${headline}` : ""}`;
-
-    const users = await recipients();
-    await Promise.all(users.map((u) => notificationService.notify(String(u._id), title, message, link)));
-
+  async function emailNotifications(plain: Record<string, unknown>, name: string, email: string, dashboardPath: string) {
+    const referenceId = String(plain.referenceId ?? "");
     const site = (await settings.get()) as {
       siteName?: string;
       notifications?: { leadsEmail?: string };
       contact?: { email?: string; phone?: string; whatsapp?: string };
     };
-    const to = env.LEADS_NOTIFY_EMAIL || site.notifications?.leadsEmail || site.contact?.email;
-    if (to) {
-      const rows = Object.entries(plain)
-        .filter(([k, v]) => !["_id", "__v", "updatedAt", "notes", "status"].includes(k) && v !== undefined && v !== "")
-        .map(([k, v]) => {
-          const value = Array.isArray(v) ? v.join(", ") : typeof v === "object" && v !== null ? JSON.stringify(v) : String(v);
-          return `<tr><td style="padding:4px 12px 4px 0;color:#64748b;vertical-align:top">${escapeHtml(k)}</td><td style="padding:4px 0;color:#0f172a">${escapeHtml(value)}</td></tr>`;
-        })
-        .join("");
-      await sendEmail({
-        to,
-        subject: `${title} ${ref} from ${name}`.slice(0, 200),
-        html: `<h2 style="font-family:sans-serif">${escapeHtml(title)} ${escapeHtml(ref)}</h2><table style="font-family:sans-serif;font-size:14px">${rows}</table>`,
-      });
+    const brand = site.siteName || "TheWebHero";
+    const visitor = emailAddress(email);
+    const admin = [env.LEADS_NOTIFY_EMAIL, site.notifications?.leadsEmail, site.contact?.email, env.SMTP_USER]
+      .map(emailAddress).find(Boolean);
+    const deliveries: Promise<void>[] = [];
+    if (admin) {
+      deliveries.push(sendEmail({
+        to: admin,
+        ...leadAdminEmail({
+          resource: options.resource,
+          title: `New ${options.label}`,
+          brand,
+          name,
+          referenceId,
+          replyTo: visitor,
+          adminUrl: env.ADMIN_URL,
+          dashboardPath,
+          data: plain,
+        }),
+      }));
     }
 
     // Confirmation to the visitor, so they know the request arrived and how to reach us.
-    if (email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      const brand = site.siteName || "TheWebHero";
-      const c = site.contact ?? {};
-      const reach = [
-        c.phone && `Call: <a href="tel:${escapeHtml(c.phone.replace(/[^\d+]/g, ""))}">${escapeHtml(c.phone)}</a>`,
-        c.whatsapp && `WhatsApp: <a href="https://wa.me/${escapeHtml(c.whatsapp.replace(/\D/g, ""))}">chat with us</a>`,
-        c.email && `Email: <a href="mailto:${escapeHtml(c.email)}">${escapeHtml(c.email)}</a>`,
-      ].filter(Boolean);
-      await sendEmail({
-        to: email,
-        subject: `We received your ${options.label}${ref ? ` (${ref})` : ""} - ${brand}`.slice(0, 200),
-        html: `<div style="font-family:sans-serif;font-size:15px;line-height:1.6;color:#0f172a">
-<p>Hi ${escapeHtml(name || "there")},</p>
-<p>Thank you for contacting ${escapeHtml(brand)}. We have received your ${escapeHtml(options.label)} and our team will get back to you within 24 hours.</p>
-${ref ? `<p>Your reference ID: <strong>${escapeHtml(ref)}</strong></p>` : ""}
-${reach.length ? `<p>Need a quicker answer?<br>${reach.join("<br>")}</p>` : ""}
-<p>Regards,<br>Team ${escapeHtml(brand)}</p>
-</div>`,
-      });
+    if (visitor) {
+      deliveries.push(sendEmail({
+        to: visitor,
+        ...leadConfirmationEmail({ resource: options.resource, name, referenceId, brand, contact: site.contact }),
+      }));
     }
+    await Promise.all(deliveries);
+  }
+
+  async function notify(doc: T) {
+    const plain = doc.toObject() as Record<string, unknown>;
+    const { name, email, headline } = options.summarize(plain);
+    const link = `/dashboard/${options.resource}?id=${encodeURIComponent(String(plain._id))}`;
+    const message = `${name} (${email})${headline ? ` — ${headline}` : ""}`;
+    const inApp = recipients().then((users) => Promise.all(
+      users.map((u) => notificationService.notify(String(u._id), `New ${options.label}`, message, link))
+    ));
+
+    await Promise.all([inApp, emailNotifications(plain, name, email, link)]);
   }
 
   return {

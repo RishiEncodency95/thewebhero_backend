@@ -35,7 +35,7 @@ const envSchema = z.object({
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
   SMTP_FROM: z.string().default("TheWebHero <no-reply@thewebhero.com>"),
-  // Where new lead alerts are emailed. Falls back to Settings > contactEmail.
+  // Team inbox for lead alerts. Falls back to site settings, then an email-valued SMTP_USER.
   LEADS_NOTIFY_EMAIL: z
     .string()
     .optional()
