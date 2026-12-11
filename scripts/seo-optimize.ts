@@ -12,7 +12,7 @@ import "../src/content/offerings";
 import "../src/content/editorial";
 import "../src/content/site";
 import { contentRegistry } from "../src/cms/registry";
-import { seoService, scoreInputs } from "../src/modules/seo/seo.service";
+import { isSeoExcludedRecord, seoService, scoreInputs } from "../src/modules/seo/seo.service";
 import { seoProblems } from "../src/modules/seo/seo.score";
 
 const arg = (name: string) => process.argv.find((a) => a.startsWith(`--${name}=`))?.split("=")[1];
@@ -31,7 +31,9 @@ async function main() {
   for (const def of defs) {
     const docs = await def.model.find().lean<Record<string, unknown>[]>();
     for (const doc of docs) {
-      if (!force && !seoProblems(scoreInputs(def, doc)).length) continue;
+      if (isSeoExcludedRecord(def, doc)) continue;
+      const input = scoreInputs(def, doc);
+      if (input.seo.noindex || (!force && !seoProblems(input).length)) continue;
       queue.push({ resource: def.resource, id: String(doc._id), label: `${def.resource}/${doc[def.slugField ?? ""] ?? doc[def.titleField]}` });
     }
   }

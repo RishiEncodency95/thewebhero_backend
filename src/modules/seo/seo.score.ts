@@ -16,7 +16,10 @@ export const DESCRIPTION_RANGE = [110, 160] as const;
 const matchKey = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "");
 
 /** True when `text` contains the keyword, ignoring case, spaces and punctuation. */
-export const hasKeyword = (text: string, kw: string) => matchKey(text).includes(matchKey(kw));
+export const hasKeyword = (text: string, kw: string) => {
+  const keyword = matchKey(kw);
+  return Boolean(keyword) && matchKey(text).includes(keyword);
+};
 
 /** Problems that keep a page below 100; empty means a perfect score. */
 export function seoProblems({ seo = {}, title: fallbackTitle = "", summary = "", slug }: SeoInput): string[] {
@@ -26,7 +29,8 @@ export function seoProblems({ seo = {}, title: fallbackTitle = "", summary = "",
   const problems: string[] = [];
 
   if (seo.noindex) problems.push("page is noindex");
-  if (!seo.title) problems.push("no custom meta title");
+  if (!seo.title?.trim()) problems.push("no custom meta title");
+  if (!seo.description?.trim()) problems.push("no custom meta description");
   if (title.length < TITLE_RANGE[0] || title.length > TITLE_RANGE[1]) problems.push(`title is ${title.length} chars (need ${TITLE_RANGE[0]}–${TITLE_RANGE[1]})`);
   if (description.length < DESCRIPTION_RANGE[0] || description.length > DESCRIPTION_RANGE[1]) {
     problems.push(`description is ${description.length} chars (need ${DESCRIPTION_RANGE[0]}–${DESCRIPTION_RANGE[1]})`);

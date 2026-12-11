@@ -16,6 +16,6 @@ export const seoController = {
 
   optimize: asyncHandler(async (req: Request, res: Response) => {
     const result = await seoService.optimizeRecord(req.params.resource, req.params.id, { force: req.query.force === "true" });
-    res.status(200).json(new ApiResponse(200, result, result.changed ? "SEO optimized" : "SEO already complete"));
+    res.status(200).json(new ApiResponse(200, result, result.changed ? "SEO optimized" : result.problems.length ? "SEO settings retained" : "SEO already complete"));
   }),
 };

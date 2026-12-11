@@ -3,6 +3,9 @@ import app from "../../src/app";
 import { Role } from "../../src/modules/roles/role.model";
 import { User } from "../../src/modules/users/user.model";
 import { signAccessToken } from "../../src/common/utils/tokens";
+import { generateSeoSuggestion } from "../../src/modules/seo/seo.provider";
+
+jest.mock("../../src/modules/seo/seo.provider", () => ({ generateSeoSuggestion: jest.fn() }));
 
 const EMAIL = "cms-admin@thewebhero.com";
 const PASSWORD = "SuperSecret123";
@@ -177,7 +180,7 @@ describe("SEO", () => {
 
   it("builds a sitemap from published, indexable content and pages", async () => {
     const auth = await adminAuth();
-    await request(app).post("/api/v1/services").set(auth).send(service("Visible"));
+    await request(app).post("/api/v1/services").set(auth).send(service("Visible", { seo: { canonical: "/services/visible" } }));
     await request(app).post("/api/v1/services").set(auth).send(service("No Index", { seo: { noindex: true } }));
     await request(app).post("/api/v1/blog").set(auth).send({ title: "Hello", excerpt: "e", content: "## Hi", status: "draft" });
     await request(app).post("/api/v1/seo-pages").set(auth).send({ label: "Home", path: "/" });
@@ -187,6 +190,87 @@ describe("SEO", () => {
     expect(paths).toEqual(expect.arrayContaining(["/services/visible", "/"]));
     expect(paths).not.toContain("/services/no-index");
     expect(paths).not.toContain("/blog/hello");
+    expect(res.body.data).toContainEqual(expect.objectContaining({ path: "/services/visible", canonical: "/services/visible" }));
+  });
+
+  it("keeps existing metadata until the generated SEO passes the score checks", async () => {
+    const auth = await adminAuth();
+    const created = await request(app).post("/api/v1/services").set(auth).send(service("Web Development", {
+      seo: { title: "Existing SEO title", canonical: "/services/web-development", ogImageAlt: "Existing image description" },
+    }));
+    expect(created.status).toBe(201);
+    const id = created.body.data.id;
+    const generate = jest.mocked(generateSeoSuggestion);
+    generate.mockResolvedValueOnce({
+      seoTitle: "Too short", seoDescription: "Too short", focusKeyword: "web development", keywords: [], ogImageAlt: "", problems: [],
+    });
+
+    await request(app).post(`/api/v1/seo/optimize/services/${id}`).set(auth).expect(400);
+    const afterRejection = await request(app).get(`/api/v1/services/${id}`).set(auth).expect(200);
+    expect(afterRejection.body.data.seo.title).toBe("Existing SEO title");
+
+    generate.mockResolvedValueOnce({
+      seoTitle: "Custom Web Development Services | TheWebHero",
+      seoDescription: "Explore web development services for business websites and custom apps, from planning and design through implementation and launch.",
+      focusKeyword: "web development",
+      keywords: ["web development", "website design", "custom apps", "website development company", "website launch"],
+      ogImageAlt: "New description",
+      problems: [],
+    });
+
+    const saved = await request(app).post(`/api/v1/seo/optimize/services/${id}`).set(auth).expect(200);
+    expect(saved.body.data).toMatchObject({
+      changed: true, problems: [],
+      seo: {
+        title: "Custom Web Development Services | TheWebHero",
+        canonical: "/services/web-development",
+        ogImageAlt: "Existing image description",
+      },
+    });
+  });
+
+  it("retains noindex pages when SEO optimization is forced", async () => {
+    const auth = await adminAuth();
+    const created = await request(app).post("/api/v1/services").set(auth).send(service("Archived page", { seo: { noindex: true } }));
+    expect(created.status).toBe(201);
+    const generate = jest.mocked(generateSeoSuggestion);
+    const priorCalls = generate.mock.calls.length;
+    const saved = await request(app).post(`/api/v1/seo/optimize/services/${created.body.data.id}?force=true`).set(auth).expect(200);
+    expect(saved.body.data).toMatchObject({ changed: false, seo: { noindex: true } });
+    expect(generate.mock.calls).toHaveLength(priorCalls);
+  });
+
+  it("excludes CityCalls and HelpNow from the sitemap and AI SEO", async () => {
+    const auth = await adminAuth();
+    const project = await request(app).post("/api/v1/portfolio").set(auth).send({
+      title: "CityCalls Admin Dashboard",
+      shortDescription: "An admin dashboard for CityCalls.",
+      status: "published",
+      seo: { title: "Existing project title" },
+    }).expect(201);
+    const page = await request(app).post("/api/v1/seo-pages").set(auth).send({
+      label: "HelpNow Home Cleaning Services",
+      path: "/portfolio/helpnow-home-cleaning-services",
+    }).expect(201);
+    await request(app).post("/api/v1/portfolio").set(auth).send({
+      title: "Wingame11",
+      shortDescription: "A quiz platform.",
+      status: "published",
+    }).expect(201);
+
+    const sitemap = await request(app).get("/api/v1/sitemap").expect(200);
+    const paths = sitemap.body.data.map((entry: { path: string }) => entry.path);
+    expect(paths).toContain("/portfolio/wingame11");
+    expect(paths).not.toContain("/portfolio/citycalls-admin-dashboard");
+    expect(paths).not.toContain("/portfolio/helpnow-home-cleaning-services");
+
+    const generate = jest.mocked(generateSeoSuggestion);
+    const priorCalls = generate.mock.calls.length;
+    const optimized = await request(app).post(`/api/v1/seo/optimize/portfolio/${project.body.data.id}?force=true`).set(auth).expect(200);
+    expect(optimized.body.data).toMatchObject({ changed: false, seo: { title: "Existing project title" } });
+    await request(app).post(`/api/v1/seo/generate/seo-pages/${page.body.data.id}`).set(auth).expect(400);
+    await request(app).post("/api/v1/seo/suggest").set(auth).send({ title: "CityCalls Admin Dashboard", pageType: "portfolio" }).expect(400);
+    expect(generate.mock.calls).toHaveLength(priorCalls);
   });
 });
 
