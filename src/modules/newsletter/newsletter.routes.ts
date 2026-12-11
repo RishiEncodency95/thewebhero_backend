@@ -6,6 +6,7 @@ import { publicFormRateLimiter } from "../../common/middlewares/rateLimiter.midd
 import { auditLog } from "../../common/middlewares/auditLogger.middleware";
 import { newsletterController } from "./newsletter.controller";
 import { subscribeSchema } from "./newsletter.validation";
+import { Subscriber } from "./subscriber.model";
 
 const router = Router();
 
@@ -17,7 +18,7 @@ router.delete(
   "/:id",
   authenticate,
   checkPermission("newsletter", "delete"),
-  auditLog("newsletter", "delete"),
+  auditLog("newsletter", "delete", (req) => Subscriber.findById(req.params.id).lean()),
   newsletterController.remove
 );
 

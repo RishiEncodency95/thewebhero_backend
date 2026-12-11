@@ -2,6 +2,8 @@ import request from "supertest";
 import app from "../../src/app";
 import { Role } from "../../src/modules/roles/role.model";
 import { User } from "../../src/modules/users/user.model";
+import { AuditLog } from "../../src/modules/audit-logs/auditLog.model";
+import { signAccessToken } from "../../src/common/utils/tokens";
 import * as mailer from "../../src/common/utils/sendEmail";
 
 const EMAIL = "test-admin@thewebhero.com";
@@ -73,6 +75,8 @@ describe("Auth flow", () => {
       expect(token).toBeDefined();
       const reset = await request(app).post("/api/v1/auth/reset-password").send({ token, password: "NewSecret123" });
       expect(reset.status).toBe(200);
+      const activity = await AuditLog.findOne({ resource: "users", userEmail: EMAIL }).lean();
+      expect(activity?.changes).toEqual({ operation: "Password reset" });
     } finally {
       send.mockRestore();
     }
@@ -93,5 +97,29 @@ describe("Auth flow", () => {
 
     expect(meRes.status).toBe(200);
     expect(meRes.body.data.email).toBe(EMAIL);
+  });
+
+  it("records account settings without storing passwords in activity history", async () => {
+    await createTestUser();
+    const admin = await User.findOne({ email: EMAIL }).orFail();
+    const role = await Role.create({ name: "editor", permissions: [] });
+    const token = signAccessToken({ sub: admin.id, email: EMAIL, role: "super-admin", permissions: [] });
+    const auth = { Authorization: `Bearer ${token}` };
+    const result = await request(app).post("/api/v1/users").set(auth).send({
+      name: "New member", email: "member@example.test", password: "MemberPassword123",
+      role: role.id, isActive: false, avatar: "https://example.test/avatar.webp",
+    });
+    expect(result.status).toBe(201);
+    const id = result.body.data._id;
+    const created = await AuditLog.findOne({ resource: "users", resourceId: id, action: "create" }).lean().orFail();
+    expect(created.changes?.fields).toContainEqual({ field: "isActive", after: false });
+    expect(JSON.stringify(created.changes)).not.toMatch(/password|MemberPassword123/i);
+
+    await request(app).put(`/api/v1/users/${id}`).set(auth).send({ isActive: true, avatar: "" }).expect(200);
+    const updated = await AuditLog.findOne({ resource: "users", resourceId: id, action: "update" }).lean().orFail();
+    expect(updated.changes?.fields).toEqual(expect.arrayContaining([
+      { field: "avatar", before: "https://example.test/avatar.webp" },
+      { field: "isActive", before: false, after: true },
+    ]));
   });
 });

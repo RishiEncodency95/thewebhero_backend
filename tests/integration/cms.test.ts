@@ -26,6 +26,44 @@ const service = (title: string, extra: Record<string, unknown> = {}) => ({
 });
 
 describe("CMS content modules", () => {
+  it("records changes before responding and restricts field values by resource", async () => {
+    const auth = await adminAuth();
+    const creation = await request(app).post("/api/v1/services").set(auth).send(
+      service("Original title", { seo: { title: "Original SEO title" } }),
+    );
+    expect(creation.status).toBe(201);
+    const id = creation.body.data.id;
+    const update = await request(app).put(`/api/v1/services/${id}`).set(auth).send({
+      title: "Updated title",
+      seo: { title: "Updated SEO title" },
+    });
+    expect(update.status).toBe(200);
+    expect((await request(app).delete(`/api/v1/services/${id}`).set(auth)).status).toBe(200);
+
+    const url = "/api/v1/audit-logs";
+    const activity = await request(app).get(url).set(auth).query({ resource: "services", resourceId: id, search: EMAIL });
+    expect(activity.status).toBe(200);
+    expect(activity.body.data.items).toHaveLength(3);
+    const [deleted, edited, created] = activity.body.data.items;
+    expect([deleted.action, edited.action, created.action]).toEqual(["delete", "update", "create"]);
+    expect(edited).toMatchObject({ resourceId: id, userEmail: EMAIL, createdAt: expect.any(String) });
+    expect(edited).not.toHaveProperty("changes");
+
+    const detail = await request(app).get(`${url}/${edited._id}`).set(auth);
+    expect(detail.body.data.changes.fields).toEqual(expect.arrayContaining([
+      { field: "title", before: "Original title", after: "Updated title" },
+      { field: "seo.title", before: "Original SEO title", after: "Updated SEO title" },
+    ]));
+    const deletion = await request(app).get(`${url}/${deleted._id}`).set(auth);
+    expect(deletion.body.data.changes.fields).toContainEqual({ field: "title", before: "Updated title" });
+
+    const viewer = signAccessToken({ sub: edited.user._id, email: "audit@example.test", role: "viewer", permissions: ["audit-logs:read"] });
+    const restricted = await request(app).get(`${url}/${edited._id}`).set("Authorization", `Bearer ${viewer}`);
+    expect(restricted.body.data.valuesRestricted).toBe(true);
+    expect(restricted.body.data).not.toHaveProperty("changes");
+    expect((await request(app).get(`${url}/${edited._id}`)).status).toBe(401);
+  });
+
   it("requires auth to create and validates required fields", async () => {
     expect((await request(app).post("/api/v1/services").send(service("Web Development"))).status).toBe(401);
 
@@ -85,6 +123,7 @@ describe("CMS content modules", () => {
     expect(badUrl.status).toBe(400);
     const badJson = await request(app).post("/api/v1/services").set(auth).send(service("Y", { seo: { structuredData: "{oops" } }));
     expect(badJson.status).toBe(400);
+    expect(badJson.body.data["seo.structuredData"]).toEqual(["Must be valid JSON"]);
   });
 
   it("updates, reorders and deletes", async () => {
@@ -97,10 +136,22 @@ describe("CMS content modules", () => {
     expect(upd.body.data.seo).toMatchObject({ title: "Alpha | Best", noindex: true });
     expect(upd.body.data.title).toBe("Alpha");
 
-    await request(app)
+    const reorder = await request(app)
       .put("/api/v1/services/reorder")
       .set(auth)
       .send({ items: [{ id: a.id, sortOrder: 2 }, { id: b.id, sortOrder: 1 }] });
+    expect(reorder.status).toBe(200);
+    const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Kolkata" });
+    const history = await request(app).get("/api/v1/audit-logs").set(auth).query({
+      resource: "services", resourceId: a.id, action: "update", from: today, through: today, search: EMAIL,
+    });
+    expect(history.body.data.items).toHaveLength(2);
+    const reorderEntry = history.body.data.items[0];
+    expect(reorderEntry.relatedRecordIds).toEqual(expect.arrayContaining([a.id, b.id]));
+    const changes = await request(app).get(`/api/v1/audit-logs/${reorderEntry._id}`).set(auth);
+    expect(changes.body.data.changes.fields).toContainEqual({ field: `sortOrder.${a.id}`, before: 0, after: 2 });
+    const otherDay = await request(app).get("/api/v1/audit-logs").set(auth).query({ resourceId: a.id, through: "2000-01-01" });
+    expect(otherDay.body.data.items).toHaveLength(0);
     const ordered = await request(app).get("/api/v1/services");
     expect(ordered.body.data.items.map((s: { title: string }) => s.title)).toEqual(["Beta", "Alpha"]);
 
@@ -222,6 +273,12 @@ describe("Media cleanup when content changes", () => {
     expect(replaced.status).toBe(200);
     expect(await exists(b.path)).toBe(false);
     const fresh = await request(app).get(`/api/v1/services/${s1._id}`).set(auth).query({ populate: "false" });
+    const mediaHistory = await request(app).get("/api/v1/audit-logs").set(auth).query({ resource: "services", resourceId: s1._id, action: "update" });
+    const mediaChange = await request(app).get(`/api/v1/audit-logs/${mediaHistory.body.data.items[0]._id}`).set(auth);
+    expect(mediaChange.body.data.changes).toMatchObject({
+      operation: "Updated links after a media replacement",
+      fields: expect.arrayContaining([{ field: "seo.ogImage", before: b.url, after: replaced.body.data.url }]),
+    });
     expect(fresh.body.data.seo.ogImage).toBe(replaced.body.data.url);
     expect(await exists(new URL(replaced.body.data.url).pathname)).toBe(true);
   });

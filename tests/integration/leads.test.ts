@@ -266,6 +266,13 @@ describe("Lead capture", () => {
     const patch = await request(app).patch(`/api/v1/quote-requests/${id}`).set(auth).send({ status: "in-progress", notes: "Called client" });
     expect(patch.status).toBe(200);
     expect(patch.body.data).toMatchObject({ status: "in-progress", notes: "Called client" });
+    const logs = await request(app).get("/api/v1/audit-logs").query({ resourceId: id, action: "update" }).set(auth);
+    expect(logs.body.data.items).toHaveLength(1);
+    const history = await request(app).get(`/api/v1/audit-logs/${logs.body.data.items[0]._id}`).set(auth);
+    expect(history.body.data.changes.fields).toEqual(expect.arrayContaining([
+      { field: "status", before: "new", after: "in-progress" },
+      { field: "notes", before: "", after: "Called client" },
+    ]));
 
     const stats = await request(app).get("/api/v1/quote-requests/stats").set(auth);
     expect(stats.body.data.total).toBe(2);

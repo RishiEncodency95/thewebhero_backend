@@ -8,4 +8,7 @@ export const auditLogController = {
     const result = await auditLogService.list(req);
     res.status(200).json(new ApiResponse(200, result));
   }),
+  detail: asyncHandler(async (req: Request, res: Response) => {
+    res.status(200).json(new ApiResponse(200, await auditLogService.detail(req)));
+  }),
 };

@@ -4,11 +4,16 @@ import { ApiError } from "../utils/ApiError";
 
 type Schema = AnyZodObject | ZodEffects<AnyZodObject>;
 
-export const validateBody = (schema: Schema) => {
+export const validateBody = (schema: Schema, { nested = false } = {}) => {
   return (req: Request, _res: Response, next: NextFunction): void => {
     const result = schema.safeParse(req.body);
     if (!result.success) {
-      throw ApiError.badRequest("Validation failed", result.error.flatten().fieldErrors);
+      if (!nested) throw ApiError.badRequest("Validation failed", result.error.flatten().fieldErrors);
+      const errors: Record<string, string[]> = Object.create(null);
+      for (const { path, message } of result.error.issues) {
+        (errors[path.join(".") || "_form"] ??= []).push(message);
+      }
+      throw ApiError.badRequest("Validation failed", errors);
     }
     req.body = result.data;
     next();

@@ -23,14 +23,14 @@ export const notificationService = {
     return { items, meta: buildMeta(total, page, limit), unreadCount };
   },
 
-  async markAsRead(id: string, userId: string): Promise<void> {
-    const notification = await Notification.findOne({ _id: id, recipient: userId });
+  async markAsRead(id: string, userId: string): Promise<boolean> {
+    const notification = await Notification.findOneAndUpdate({ _id: id, recipient: userId }, { isRead: true });
     if (!notification) throw ApiError.notFound("Notification not found");
-    notification.isRead = true;
-    await notification.save();
+    return notification.isRead;
   },
 
-  async markAllAsRead(userId: string): Promise<void> {
-    await Notification.updateMany({ recipient: userId, isRead: false }, { isRead: true });
+  async markAllAsRead(userId: string): Promise<number> {
+    const { modifiedCount } = await Notification.updateMany({ recipient: userId, isRead: false }, { isRead: true });
+    return modifiedCount;
   },
 };

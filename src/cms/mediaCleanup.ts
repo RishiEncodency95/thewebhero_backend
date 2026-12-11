@@ -12,6 +12,8 @@ import { Media } from "../modules/media/media.model";
 import { storage } from "../modules/media/storage";
 import { logger } from "../config/logger";
 import { revalidateFrontend } from "./revalidate";
+import type { Request } from "express";
+import { recordAuditChange } from "../common/middlewares/auditLogger.middleware";
 
 const URL_RE = /https?:\/\/[^\s"'()<>]+/g;
 
@@ -73,7 +75,7 @@ async function isStillUsed(url: string): Promise<boolean> {
  * a deleted record), unless some other content still uses them. Never throws:
  * a failed cleanup must not fail the save that triggered it.
  */
-export async function cleanupReplacedMedia(before: unknown, after: unknown): Promise<void> {
+export async function cleanupReplacedMedia(before: unknown, after: unknown, req?: Request): Promise<void> {
   try {
     const still = collectUrls(after);
     const dropped = [...collectUrls(before)].filter((u) => !still.has(u));
@@ -84,6 +86,11 @@ export async function cleanupReplacedMedia(before: unknown, after: unknown): Pro
       if (await isStillUsed(m.url)) continue;
       await storage.remove(m.publicId, m.resourceType);
       await m.deleteOne();
+      if (req) {
+        await recordAuditChange(req, "media", "delete", {
+          before: m.toObject(), after: null, resourceId: String(m._id), operation: "Removed unused file after a content change",
+        });
+      }
       logger.info(`Removed unused media ${m.publicId}`);
     }
   } catch (err) {
@@ -95,7 +102,7 @@ export async function cleanupReplacedMedia(before: unknown, after: unknown): Pro
  * Points every content record that uses `oldUrl` at `newUrl` (after a media
  * file is replaced, its storage URL changes). Returns how many records changed.
  */
-export async function replaceMediaUrl(oldUrl: string, newUrl: string): Promise<number> {
+export async function replaceMediaUrl(oldUrl: string, newUrl: string, req?: Request): Promise<number> {
   if (oldUrl === newUrl) return 0;
   let changed = 0;
   const tags: string[] = [];
@@ -108,6 +115,11 @@ export async function replaceMediaUrl(oldUrl: string, newUrl: string): Promise<n
       const { _id, createdAt, updatedAt, ...data } = doc.toObject(); // eslint-disable-line @typescript-eslint/no-unused-vars
       doc.set(JSON.parse(JSON.stringify(data).split(oldUrl).join(newUrl)));
       await doc.save();
+      if (req) {
+        await recordAuditChange(req, def.resource, "update", {
+          before: data, after: doc.toObject(), resourceId: String(doc._id), operation: "Updated links after a media replacement",
+        });
+      }
       changed++;
       tags.push(def.resource, typeof data.slug === "string" ? `${def.resource}:${data.slug}` : "");
     }

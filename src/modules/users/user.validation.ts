@@ -6,12 +6,13 @@ export const createUserSchema = z.object({
   password: z.string().min(8, "Password must be at least 8 characters"),
   role: z.string().min(1, "Role is required"),
   avatar: z.string().url().optional(),
+  isActive: z.boolean().optional(),
 });
 
 export const updateUserSchema = z.object({
   name: z.string().min(2).max(100).optional(),
   role: z.string().min(1).optional(),
-  avatar: z.string().url().optional(),
+  avatar: z.union([z.string().url(), z.literal("")]).optional(),
   isActive: z.boolean().optional(),
 });
 

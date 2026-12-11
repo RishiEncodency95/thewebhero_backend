@@ -3,6 +3,7 @@ import { asyncHandler } from "../../common/utils/asyncHandler";
 import { ApiResponse } from "../../common/utils/ApiResponse";
 import { userService } from "./user.service";
 import { ApiError } from "../../common/utils/ApiError";
+import { setAuditDetails } from "../../common/middlewares/auditLogger.middleware";
 
 export const userController = {
   create: asyncHandler(async (req: Request, res: Response) => {
@@ -46,6 +47,7 @@ export const userController = {
   changePassword: asyncHandler(async (req: Request, res: Response) => {
     if (!req.user) throw ApiError.unauthorized();
     await userService.changePassword(req.user.sub, req.body.currentPassword, req.body.newPassword);
+    setAuditDetails(res, { before: undefined, after: undefined, resourceId: req.user.sub, operation: "Password changed" });
     res.status(200).json(new ApiResponse(200, null, "Password changed successfully"));
   }),
 };

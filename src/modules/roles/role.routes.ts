@@ -1,12 +1,14 @@
-import { Router } from "express";
+import { Router, Request } from "express";
 import { authenticate } from "../../common/middlewares/auth.middleware";
 import { checkPermission } from "../../common/middlewares/rbac.middleware";
 import { validateBody } from "../../common/middlewares/validate.middleware";
 import { auditLog } from "../../common/middlewares/auditLogger.middleware";
 import { roleController } from "./role.controller";
+import { Role } from "./role.model";
 import { createRoleSchema, updateRoleSchema } from "./role.validation";
 
 const router = Router();
+const roleSnapshot = (req: Request) => Role.findById(req.params.id).lean();
 
 router.use(authenticate);
 
@@ -26,14 +28,14 @@ router.put(
   "/:id",
   checkPermission("roles", "update"),
   validateBody(updateRoleSchema),
-  auditLog("roles", "update"),
+  auditLog("roles", "update", roleSnapshot),
   roleController.update
 );
 
 router.delete(
   "/:id",
   checkPermission("roles", "delete"),
-  auditLog("roles", "delete"),
+  auditLog("roles", "delete", roleSnapshot),
   roleController.remove
 );
 

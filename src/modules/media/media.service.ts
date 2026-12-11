@@ -4,6 +4,8 @@ import { ApiError } from "../../common/utils/ApiError";
 import { getPagination, buildMeta } from "../../common/utils/pagination";
 import { Request } from "express";
 import { replaceMediaUrl } from "../../cms/mediaCleanup";
+import { logger } from "../../config/logger";
+import { recordAuditChange } from "../../common/middlewares/auditLogger.middleware";
 
 export const mediaService = {
   async save(file: Express.Multer.File, uploadedBy: string, folderInput?: string): Promise<IMedia> {
@@ -40,24 +42,26 @@ export const mediaService = {
     return { items, meta: buildMeta(total, page, limit) };
   },
 
-  async remove(id: string): Promise<void> {
+  async remove(id: string): Promise<IMedia> {
     const media = await Media.findById(id);
     if (!media) throw ApiError.notFound("File not found");
 
     await storage.remove(media.publicId, media.resourceType);
 
     await media.deleteOne();
+    return media;
   },
 
   // Re-upload: swaps the file behind an existing Media record. The new file
   // goes live (and the DB record is updated) before the old Cloudinary asset
   // is deleted, so a failed cleanup never leaves the record pointing at a
   // missing file - worst case is a harmless orphaned file.
-  async replace(id: string, file: Express.Multer.File): Promise<IMedia> {
+  async replace(id: string, file: Express.Multer.File, req: Request): Promise<IMedia> {
     if (!file) throw ApiError.badRequest("No file uploaded (use the 'file' field)");
     const media = await Media.findById(id);
     if (!media) throw ApiError.notFound("File not found");
 
+    const before = media.toObject();
     const oldPublicId = media.publicId;
     const oldResourceType = media.resourceType;
     const oldUrl = media.url;
@@ -72,10 +76,17 @@ export const mediaService = {
     media.mimeType = file.mimetype;
     media.size = file.size;
     await media.save();
+    await recordAuditChange(req, "media", "update", {
+      before, after: media.toObject(), resourceId: id, operation: "Replaced media file",
+    });
 
     // Pages that used the old URL now show the new file.
-    await replaceMediaUrl(oldUrl, result.url);
-    await storage.remove(oldPublicId, oldResourceType);
+    await replaceMediaUrl(oldUrl, result.url, req);
+    try {
+      await storage.remove(oldPublicId, oldResourceType);
+    } catch (error) {
+      logger.error(error, "Failed to remove replaced media file");
+    }
 
     return media;
   },

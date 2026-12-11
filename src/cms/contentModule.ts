@@ -9,7 +9,7 @@ import { buildMeta } from "../common/utils/pagination";
 import { authenticate, optionalAuth } from "../common/middlewares/auth.middleware";
 import { checkPermission } from "../common/middlewares/rbac.middleware";
 import { validateBody } from "../common/middlewares/validate.middleware";
-import { auditLog } from "../common/middlewares/auditLogger.middleware";
+import { auditLog, setAuditDetails } from "../common/middlewares/auditLogger.middleware";
 import { DEFAULT_ROLES, Resource } from "../config/constants";
 import { FieldMap, f } from "./fields";
 import { buildDefinition } from "./mongoose";
@@ -249,16 +249,18 @@ export function defineContentModule(config: ContentModuleConfig) {
     doc.set(req.body);
     await doc.save();
     const after = doc.toObject();
+    setAuditDetails(res, { before, after });
     revalidateFrontend([...tagsFor(before), ...tagsFor(after)]);
-    await cleanupReplacedMedia(before, after);
+    await cleanupReplacedMedia(before, after, req);
     res.status(200).json(new ApiResponse(200, doc, `${config.label} updated`));
   });
 
   const remove = asyncHandler(async (req: Request, res: Response) => {
     const doc = await Model.findByIdAndDelete(req.params.id).lean<Doc>();
     if (!doc) throw ApiError.notFound(`${config.label} not found`);
+    setAuditDetails(res, { before: doc, after: null });
     revalidateFrontend(tagsFor(doc));
-    await cleanupReplacedMedia(doc, null);
+    await cleanupReplacedMedia(doc, null, req);
     res.status(200).json(new ApiResponse(200, null, `${config.label} deleted`));
   });
 
@@ -267,7 +269,19 @@ export function defineContentModule(config: ContentModuleConfig) {
   });
   const reorder = asyncHandler(async (req: Request, res: Response) => {
     const { items } = req.body as z.infer<typeof reorderSchema>;
+    const filter = { _id: { $in: items.map(({ id }) => id) } };
+    const initial = await Model.find(filter).select("sortOrder").lean<Doc[]>();
     await Model.bulkWrite(items.map((i) => ({ updateOne: { filter: { _id: i.id }, update: { sortOrder: i.sortOrder } } })));
+    const updated = await Model.find(filter).select("sortOrder").lean<Doc[]>();
+    const previousOrder = new Map(initial.map((record) => [String(record._id), record.sortOrder]));
+    const changed = updated.filter((record) => previousOrder.get(String(record._id)) !== record.sortOrder);
+    const relatedRecordIds = changed.map((record) => String(record._id));
+    setAuditDetails(res, {
+      before: { sortOrder: Object.fromEntries(relatedRecordIds.map((id) => [id, previousOrder.get(id)])) },
+      after: { sortOrder: Object.fromEntries(changed.map((record) => [String(record._id), record.sortOrder])) },
+      relatedRecordIds,
+      operation: "Reordered records",
+    });
     revalidateFrontend(tagsFor(null));
     res.status(200).json(new ApiResponse(200, null, "Order saved"));
   });
@@ -279,9 +293,9 @@ export function defineContentModule(config: ContentModuleConfig) {
   router.get("/", optionalAuth, list);
   if (slugField) router.get("/slug/:slug", optionalAuth, getBySlug);
   router.get("/:id", authenticate, checkPermission(resource, "read"), getById);
-  router.post("/", authenticate, checkPermission(resource, "create"), validateBody(createSchema), auditLog(resource, "create"), create);
+  router.post("/", authenticate, checkPermission(resource, "create"), validateBody(createSchema, { nested: true }), auditLog(resource, "create"), create);
   router.put("/reorder", authenticate, checkPermission(resource, "update"), validateBody(reorderSchema), auditLog(resource, "update"), reorder);
-  router.put("/:id", authenticate, checkPermission(resource, "update"), validateBody(updateSchema), auditLog(resource, "update"), update);
+  router.put("/:id", authenticate, checkPermission(resource, "update"), validateBody(updateSchema, { nested: true }), auditLog(resource, "update"), update);
   router.delete("/:id", authenticate, checkPermission(resource, "delete"), auditLog(resource, "delete"), remove);
 
   const definition: ContentTypeDefinition = {

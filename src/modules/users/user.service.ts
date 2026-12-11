@@ -27,6 +27,7 @@ export const userService = {
       email: data.email.toLowerCase(),
       password: data.password,
       avatar: data.avatar,
+      isActive: data.isActive,
       role: role._id,
     });
   },
@@ -65,7 +66,7 @@ export const userService = {
       user.role = role._id;
     }
     if (data.name !== undefined) user.name = data.name;
-    if (data.avatar !== undefined) user.avatar = data.avatar;
+    if (data.avatar !== undefined) user.avatar = data.avatar || undefined;
     if (data.isActive !== undefined) user.isActive = data.isActive;
 
     await user.save();

@@ -58,7 +58,10 @@ export const authController = {
   }),
 
   logout: asyncHandler(async (req: Request, res: Response) => {
-    if (req.user) await authService.logout(req.user.sub);
+    if (req.user) {
+      await authService.logout(req.user.sub);
+      await auditLogService.record({ req, action: "logout", resource: "auth", resourceId: req.user.sub });
+    }
     res.clearCookie(COOKIE_NAMES.REFRESH_TOKEN, { path: "/api/v1/auth" });
     res.status(200).json(new ApiResponse(200, null, "Logged out successfully"));
   }),
@@ -71,7 +74,11 @@ export const authController = {
   }),
 
   resetPassword: asyncHandler(async (req: Request, res: Response) => {
-    await authService.resetPassword(req.body.token, req.body.password);
+    const user = await authService.resetPassword(req.body.token, req.body.password);
+    await auditLogService.record({
+      req, action: "update", resource: "users", resourceId: user.id, userId: user.id, userEmail: user.email,
+      changes: { operation: "Password reset" },
+    });
     res.status(200).json(new ApiResponse(200, null, "Password reset successfully"));
   }),
 

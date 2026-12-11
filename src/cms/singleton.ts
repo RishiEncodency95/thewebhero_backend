@@ -5,7 +5,7 @@ import { ApiResponse } from "../common/utils/ApiResponse";
 import { authenticate } from "../common/middlewares/auth.middleware";
 import { checkPermission } from "../common/middlewares/rbac.middleware";
 import { validateBody } from "../common/middlewares/validate.middleware";
-import { auditLog } from "../common/middlewares/auditLogger.middleware";
+import { auditLog, setAuditDetails } from "../common/middlewares/auditLogger.middleware";
 import { Resource } from "../config/constants";
 import { FieldMap } from "./fields";
 import { buildDefinition } from "./mongoose";
@@ -55,8 +55,9 @@ export function defineSingleton<T extends object = Record<string, unknown>>(conf
     target.set(req.body);
     await target.save();
     revalidateFrontend([resource]);
-    await cleanupReplacedMedia(before, target.toObject());
+    await cleanupReplacedMedia(before, target.toObject(), req);
     const data = target.toObject() as Record<string, unknown>;
+    setAuditDetails(res, { before, after: data, resourceId: String(target._id) });
     delete data.key;
     res.status(200).json(new ApiResponse(200, data, `${config.label} saved`));
   });
@@ -66,7 +67,7 @@ export function defineSingleton<T extends object = Record<string, unknown>>(conf
   // authenticated route so it sees everything.
   router.get("/", read);
   router.get("/admin", authenticate, checkPermission(resource, "read"), read);
-  router.put("/", authenticate, checkPermission(resource, "update"), validateBody(validator), auditLog(resource, "update"), write);
+  router.put("/", authenticate, checkPermission(resource, "update"), validateBody(validator, { nested: true }), auditLog(resource, "update"), write);
 
   contentRegistry.register({
     resource,

@@ -23,7 +23,6 @@ router.put(
   "/:id",
   checkPermission("media", "update"),
   upload.single("file"),
-  auditLog("media", "update"),
   mediaController.replace
 );
 

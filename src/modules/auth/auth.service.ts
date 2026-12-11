@@ -94,7 +94,7 @@ export const authService = {
     });
   },
 
-  async resetPassword(token: string, newPassword: string): Promise<void> {
+  async resetPassword(token: string, newPassword: string) {
     const hashed = hashToken(token);
     const user = await User.findOne({
       resetPasswordToken: hashed,
@@ -108,5 +108,6 @@ export const authService = {
     user.resetPasswordExpires = undefined;
     user.tokenVersion += 1; // invalidate all existing sessions
     await user.save();
+    return { id: user.id, email: user.email };
   },
 };

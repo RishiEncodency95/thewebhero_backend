@@ -10,7 +10,7 @@ import { authenticate } from "../middlewares/auth.middleware";
 import { checkPermission } from "../middlewares/rbac.middleware";
 import { validateBody } from "../middlewares/validate.middleware";
 import { publicFormRateLimiter } from "../middlewares/rateLimiter.middleware";
-import { auditLog } from "../middlewares/auditLogger.middleware";
+import { auditLog, setAuditDetails } from "../middlewares/auditLogger.middleware";
 import { DEFAULT_ROLES, Resource } from "../../config/constants";
 import { env } from "../../config/env";
 import { logger } from "../../config/logger";
@@ -167,15 +167,19 @@ export function createLeadService<T extends Document>(model: Model<T>, options: 
       return doc;
     },
 
-    async update(id: string, data: { status?: string; notes?: string }): Promise<T> {
-      const doc = await model.findByIdAndUpdate(id, data, { new: true, runValidators: true });
+    async update(id: string, data: { status?: string; notes?: string }) {
+      const update = { ...data, updatedAt: new Date() };
+      const doc = await model.findByIdAndUpdate(id, update, { runValidators: true, timestamps: false });
       if (!doc) throw ApiError.notFound("Not found");
-      return doc;
+      const before = doc.toObject();
+      doc.set(update);
+      return { before, doc };
     },
 
-    async remove(id: string): Promise<void> {
+    async remove(id: string): Promise<T> {
       const doc = await model.findByIdAndDelete(id);
       if (!doc) throw ApiError.notFound("Not found");
+      return doc;
     },
   };
 }
@@ -211,12 +215,14 @@ export function createLeadController<T extends Document>(service: LeadService<T>
     }),
 
     update: asyncHandler(async (req: Request, res: Response) => {
-      const doc = await service.update(req.params.id, req.body);
+      const { before, doc } = await service.update(req.params.id, req.body);
+      setAuditDetails(res, { before, after: doc.toObject() });
       res.status(200).json(new ApiResponse(200, doc, "Updated successfully"));
     }),
 
     remove: asyncHandler(async (req: Request, res: Response) => {
-      await service.remove(req.params.id);
+      const doc = await service.remove(req.params.id);
+      setAuditDetails(res, { before: doc.toObject(), after: null });
       res.status(200).json(new ApiResponse(200, null, "Deleted successfully"));
     }),
   };
