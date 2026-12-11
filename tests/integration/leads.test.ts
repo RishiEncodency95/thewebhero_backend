@@ -4,12 +4,14 @@ import { Role } from "../../src/modules/roles/role.model";
 import { User } from "../../src/modules/users/user.model";
 import { QuoteRequest } from "../../src/modules/leads/quote-request/quoteRequest.model";
 import { ContactEnquiry } from "../../src/modules/leads/contact-enquiry/contactEnquiry.model";
+import { SupportRequest } from "../../src/modules/leads/support-request/supportRequest.model";
 import { Notification } from "../../src/modules/notifications/notification.model";
 import { portfolio } from "../../src/content/editorial";
 import { settings } from "../../src/content/site";
 import * as mailer from "../../src/common/utils/sendEmail";
 import { env } from "../../src/config/env";
 import { nextLeadReferenceId } from "../../src/common/factories/leadReference";
+import { signAccessToken } from "../../src/common/utils/tokens";
 
 const EMAIL = "lead-admin@thewebhero.com";
 const PASSWORD = "SuperSecret123";
@@ -268,6 +270,38 @@ describe("Lead capture", () => {
     const stats = await request(app).get("/api/v1/quote-requests/stats").set(auth);
     expect(stats.body.data.total).toBe(2);
     expect(stats.body.data.byStatus).toMatchObject({ new: 1, "in-progress": 1 });
+  });
+
+  it("paginates a combined newest-first lead list within the user's read permissions", async () => {
+    const token = await loginAsAdmin();
+    const dates = Array.from({ length: 12 }, (_, i) => new Date(Date.UTC(2026, 11, 10, 0, i)));
+    await Promise.all([
+      QuoteRequest.insertMany(dates.filter((_, i) => i % 3 === 0).map((createdAt) => ({ ...quotePayload, createdAt }))),
+      ContactEnquiry.insertMany(dates.filter((_, i) => i % 3 === 1).map((createdAt) => ({
+        name: "Contact sender", email: "contact@example.com", subject: "Contact subject", message: "Enquiry", createdAt,
+      }))),
+      SupportRequest.insertMany(dates.filter((_, i) => i % 3 === 2).map((createdAt) => ({
+        name: "Support sender", email: "support@example.com", subject: "Support subject", description: "Help requested", createdAt,
+      }))),
+    ]);
+
+    const url = "/api/v1/leads/recent";
+    expect((await request(app).get(url)).status).toBe(401);
+    const pages = await Promise.all([1, 2].map((page) => request(app).get(url).query({ page }).set("Authorization", `Bearer ${token}`)));
+    expect(pages.map(({ status }) => status)).toEqual([200, 200]);
+    expect(pages[0].body.data.meta).toEqual({ page: 1, limit: 10, totalPages: 2, total: 12 });
+    expect(pages[0].body.data.items).toHaveLength(10);
+    expect(pages[1].body.data.items).toHaveLength(2);
+
+    const combined = pages.flatMap(({ body }) => body.data.items);
+    expect(combined.map((item) => item.createdAt)).toEqual([...dates].reverse().map((date) => date.toISOString()));
+    expect(combined[0]).toMatchObject({ name: "Support sender", headline: "Support subject", resource: "support-requests" });
+    expect(combined[0]).not.toHaveProperty("email");
+
+    const reader = signAccessToken({ sub: "reader", email: "reader@example.com", role: "viewer", permissions: ["contact-enquiries:read"] });
+    const restricted = await request(app).get(url).set("Authorization", `Bearer ${reader}`);
+    expect(restricted.body.data.meta.total).toBe(4);
+    expect(restricted.body.data.items.map((item: { resource: string }) => item.resource)).toEqual(Array(4).fill("contact-enquiries"));
   });
 });
 

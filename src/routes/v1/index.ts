@@ -9,6 +9,7 @@ import notificationRoutes from "../../modules/notifications/notification.routes"
 import contactEnquiryRoutes from "../../modules/leads/contact-enquiry/contactEnquiry.routes";
 import quoteRequestRoutes from "../../modules/leads/quote-request/quoteRequest.routes";
 import supportRequestRoutes from "../../modules/leads/support-request/supportRequest.routes";
+import recentLeadsRoutes from "../../modules/leads/recentLeads.routes";
 import newsletterRoutes from "../../modules/newsletter/newsletter.routes";
 import seoRoutes from "../../modules/seo/seo.routes";
 
@@ -51,6 +52,7 @@ router.use("/faqs", faqs.router);
 router.use("/locations", locations.router);
 
 // ── Leads ─────────────────────────────────────────────────────────────────
+router.use("/leads", recentLeadsRoutes);
 router.use("/contact-enquiries", contactEnquiryRoutes);
 router.use("/quote-requests", quoteRequestRoutes);
 router.use("/support-requests", supportRequestRoutes);
