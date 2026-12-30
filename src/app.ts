@@ -6,6 +6,7 @@ import compression from "compression";
 import cookieParser from "cookie-parser";
 import morgan from "morgan";
 import mongoSanitize from "express-mongo-sanitize";
+import path from "node:path";
 
 import { env, isProd } from "./config/env";
 import { logger } from "./config/logger";
@@ -37,12 +38,13 @@ app.use(
   })
 );
 
-// Test-suite uploads only (real uploads always go to Cloudinary). Served with
-// a locked-down CSP so an uploaded SVG can never run script, and a cross-origin
-// resource policy so the website and admin (other origins) can show images.
-if (usesLocalDisk) app.use(
-  "/uploads",
-  express.static(UPLOAD_DIR, {
+// Local service covers are only exposed by the dev API using a loopback database.
+const usesLocalServiceCovers = env.NODE_ENV === "development" &&
+  /^mongodb:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\//i.test(env.MONGO_URI);
+
+if (usesLocalDisk || usesLocalServiceCovers) app.use(
+  usesLocalDisk ? "/uploads" : "/uploads/service-covers",
+  express.static(usesLocalDisk ? UPLOAD_DIR : path.join(UPLOAD_DIR, "service-covers"), {
     maxAge: "30d",
     immutable: true,
     index: false,
